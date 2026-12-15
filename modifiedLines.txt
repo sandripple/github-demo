@@ -1,0 +1,36 @@
+ 249      $getCsCmd = Get-Command -Name Get-CSObject -ErrorAction SilentlyContinue
+ 250      if (-not $getCsCmd) {
+ 251          throw "'Get-CSObject' is not available in the current session."
+ 252      }
++253  
++254      # Only pass an MA-qualifier parameter if Get-CSObject actually exposes one under a
++255      # name we recognize. Some versions identify a CS object by Guid/DN alone.
++256      $maParamName = @('MAName', 'ManagementAgentName', 'MA', 'ManagementAgent') |
++257          Where-Object { $getCsCmd.Parameters.ContainsKey($_) } |
++258          Select-Object -First 1
+ 259  
+ 260      $csGuid = @('CSGuid', 'CsGuid', 'ObjectID', 'Guid') |
+ 261          Where-Object { $Connector.PSObject.Properties.Name -contains $_ } |
+ 262          ForEach-Object { $Connector.$_ } |
+ 263          Select-Object -First 1
+ 264  
+ 265      if ($csGuid -and $getCsCmd.Parameters.ContainsKey('Guid')) {
+-260          return Get-CSObject -MAName $MAName -Guid $csGuid
++266          $getCsParams = @{ Guid = $csGuid }
++267          if ($maParamName) { $getCsParams[$maParamName] = $MAName }
++268          return Get-CSObject @getCsParams
+ 269      }
+ 270  
+ 271      $dn = @('DN', 'ConnectedObjectDN', 'DistinguishedName') |
+ 272          Where-Object { $Connector.PSObject.Properties.Name -contains $_ } |
+ 273          ForEach-Object { $Connector.$_ } |
+ 274          Select-Object -First 1
+ 275  
+ 276      if ($dn -and $getCsCmd.Parameters.ContainsKey('DN')) {
+-269          return Get-CSObject -MAName $MAName -DN $dn
++277          $getCsParams = @{ DN = $dn }
++278          if ($maParamName) { $getCsParams[$maParamName] = $MAName }
++279          return Get-CSObject @getCsParams
+ 280      }
+ 281  
+ 282      throw "Could not resolve the connector to a full CS object (no usable Guid/DN property found).
