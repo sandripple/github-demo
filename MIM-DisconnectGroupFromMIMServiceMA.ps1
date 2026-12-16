@@ -3,6 +3,8 @@
     Explicitly disconnects one or more groups from the MIM Service Management Agent,
     looked up in the Metaverse by displayName, using the Lithnet MIIS Automation module.
 
+.AUTHOR
+    Aniruddha Ray
 .DESCRIPTION
     Given a comma-separated list of group displayName values:
       1. Locates each group's object in the Metaverse (MV).
@@ -210,11 +212,16 @@ function Get-MVObjectConnectors {
         [object]$MVObject
     )
 
-    foreach ($propName in @('Connectors', 'ConnectedMAObjects', 'ConnectedCSObjects')) {
-        if ($MVObject.PSObject.Properties.Name -contains $propName) {
-            return @($MVObject.$propName)
-        }
+    if ($MVObject.PSObject.Properties.Name -contains 'CSMVLinks')
+    {
+        return @($MVObject.CSMVLinks)
     }
+    
+    #foreach ($propName in @('Connectors', 'ConnectedMAObjects', 'ConnectedCSObjects')) {
+    #    if ($MVObject.PSObject.Properties.Name -contains $propName) {
+    #        return @($MVObject.$propName)
+    #    }
+    #}
 
     throw "Could not find a connectors collection on the MV object (expected one of: Connectors, ConnectedMAObjects, ConnectedCSObjects)."
 }
@@ -251,22 +258,38 @@ function Resolve-ConnectorToCSObject {
         throw "'Get-CSObject' is not available in the current session."
     }
 
-    $csGuid = @('CSGuid', 'CsGuid', 'ObjectID', 'Guid') |
+    # Only pass an MA-qualifier parameter if Get-CSObject actually exposes one under a
+    # name we recognize. Some versions identify a CS object by Guid/DN alone.
+    $maParamName = @('MAName', 'ManagementAgentName', 'MA', 'ManagementAgent') |
+    Where-Object { $getCsCmd.Parameters.ContainsKey($_) } |
+    Select-Object -First 1
+
+    $csGuid = @('ConnectorSpaceID', 'CSGuid', 'CsGuid', 'ObjectID', 'Guid') |
         Where-Object { $Connector.PSObject.Properties.Name -contains $_ } |
         ForEach-Object { $Connector.$_ } |
         Select-Object -First 1
 
     if ($csGuid -and $getCsCmd.Parameters.ContainsKey('Guid')) {
-        return Get-CSObject -MAName $MAName -Guid $csGuid
+        #return Get-CSObject -MAName $MAName -Guid $csGuid
+        $getCsParams = @{ Guid = $csGuid }
+        if ($maParamName) { $getCsParams[$maParamName] = $MAName }
+        return Get-CSObject @getCsParams
+        return Get-CSObject -Guid $csGuid
     }
 
-    $dn = @('DN', 'ConnectedObjectDN', 'DistinguishedName') |
+    $dn = @('DN', 'ConnectorSpaceDN', 'DN', 'ConnectedObjectDN', 'DistinguishedName') |
         Where-Object { $Connector.PSObject.Properties.Name -contains $_ } |
         ForEach-Object { $Connector.$_ } |
         Select-Object -First 1
 
     if ($dn -and $getCsCmd.Parameters.ContainsKey('DN')) {
+        $maParamName = @('MAName', 'ManagementAgentName', 'MA', 'ManagementAgent') |
+            where-object { $getCsCmd.Parameters.ContainsKey($_)} |
+            Select-Object -First 1
         return Get-CSObject -MAName $MAName -DN $dn
+        $getCsParams = @{ DN = $dn }
+        if ($maParamName) { $getCsParams[$maParamName] = $MAName }
+        return Get-CSObject @getCsParams
     }
 
     throw "Could not resolve the connector to a full CS object (no usable Guid/DN property found)."
@@ -354,7 +377,7 @@ foreach ($groupName in $groupList) {
         }
 
         if ($mvResults.Count -gt 1) {
-            $resultRow.Detail = "Ambiguous — $($mvResults.Count) MV objects matched '$groupName'."
+            $resultRow.Detail = "Ambiguous - $($mvResults.Count) MV objects matched '$groupName'."
             Write-Log $resultRow.Detail ([LogLevel]::ERROR)
             $results += [pscustomobject]$resultRow
             continue
@@ -362,7 +385,7 @@ foreach ($groupName in $groupList) {
 
         $mvObject = $mvResults[0]
         $resultRow.MVFound = $true
-        $mvId = if ($mvObject.PSObject.Properties.Name -contains 'ObjectID') { $mvObject.ObjectID } else { '(n/a)' }
+        $mvId = if ($mvObject.PSObject.Properties.Name -contains 'ID') { $mvObject.ID } else { '(n/a)' }
         Write-Log "MV object located: ObjectID='$mvId'" ([LogLevel]::SUCCESS)
 
         $connectors = @(Get-MVObjectConnectors -MVObject $mvObject)
@@ -378,7 +401,7 @@ foreach ($groupName in $groupList) {
         }
 
         if ($matchingConnectors.Count -gt 1) {
-            $resultRow.Detail = "Ambiguous — $($matchingConnectors.Count) connectors to MA '$MAName' found."
+            $resultRow.Detail = "Ambiguous - $($matchingConnectors.Count) connectors to MA '$MAName' found."
             Write-Log $resultRow.Detail ([LogLevel]::ERROR)
             $results += [pscustomobject]$resultRow
             continue
